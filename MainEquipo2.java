@@ -1,65 +1,44 @@
 /*
  * Autor: Lara Delgado Brandon Alexander (Equipo 2)
  * Proyecto: Proyecto D - Laboratorios y talleres (4DSM2 - Equipo 2)
- * Sprint 2 - Integración POO, Menú Principal y Endpoints Locales (:8080)
+ * Sprint 2 - Integración POO, Menú Principal y Servicios Externos
  *
  * Módulos integrados:
  * - HU-D04: Cola de espera (FIFO) por equipo ocupado (Donnovan, Brandon, Dafne)
  * - HU-D05: Reservaciones, ordenamiento por inserción y regla RN-D04 sin empalmes (Santiago, Dafne)
  * - HU-D06: Árbol general de laboratorios y equipos: Raíz -> Laboratorios -> Equipos (Donnovan, Brandon)
- * - API REST: Endpoints locales en http://localhost:8080/api/v1/... (Brandon)
+ * - Servicios externos: API remota en https://servicios-proyecto-ed.vercel.app/api/v1/... (Brandon)
  */
 
-import com.sun.net.httpserver.HttpExchange;
-import com.sun.net.httpserver.HttpServer;
-import java.io.IOException;
-import java.io.OutputStream;
-import java.net.InetSocketAddress;
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
-import java.nio.charset.StandardCharsets;
-import java.time.Duration;
-import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Scanner;
-import java.util.concurrent.Executors;
 import org.json.JSONArray;
-import org.json.JSONException;
 import org.json.JSONObject;
 
 public class MainEquipo2 {
 
-    private static final String URL_SERVICIO = "https://servicios-proyecto-ed.vercel.app/api/v1/inscritos_practicas";
-    private static HttpServer servidorHttp = null;
-
     public static void main(String[] args) {
         Scanner scanner = new Scanner(System.in);
 
-        // [MODELO - DAFNE: Alumno.java] Diccionario de alumnos inscritos por matrícula
+        // Diccionario de alumnos inscritos por matrícula
         Map<String, Alumno> diccionarioInscritos = new HashMap<>();
 
-        // [REGLAS / ORDENAMIENTO - SANTIAGO: ValidadorReglas.java y GestorReservaciones.java]
+        // ValidadorReglas.java y GestorReservaciones.java]
         ValidadorReglas validador = new ValidadorReglas();
         GestorReservaciones gestorReservaciones = new GestorReservaciones();
 
         // 1. CARGA INICIAL Y CONEXIÓN CON EL SERVICIO WEB
         cargarInscritos(diccionarioInscritos);
 
-        // 2. INICIALIZACIÓN DE MODELOS (DAFNE: Equipo) Y ESTRUCTURAS (DONNOVAN: ColaEspera y ArbolEquipos)
+        // 2. INICIALIZACIÓN DE MODELOS ColaEspera y ArbolEquipos)
         Map<String, Equipo> equipos = new HashMap<>();
         Map<String, ColaEspera<Alumno>> colasPorEquipo = new HashMap<>();
         ArbolEquipos arbolEquipos = new ArbolEquipos();
 
         inicializarEquiposYArbol(diccionarioInscritos, equipos, colasPorEquipo, arbolEquipos);
         inicializarReservaciones(gestorReservaciones);
-
-        // 3. ENDPOINTS LOCALES DEL SPRINT 2 EN http://localhost:8080/api/v1/...
-        iniciarEndpointsLocales(8080, equipos, arbolEquipos, gestorReservaciones);
 
         // 4. MENÚ PRINCIPAL INTERACTIVO DE CONSOLA (BRANDON)
         int opcion = 0;
@@ -73,12 +52,12 @@ public class MainEquipo2 {
 
                 switch (opcion) {
                     case 1:
-                        // Consulta estado del equipo y su cola FIFO (Sprint 1)
+                        // Consulta estado del equipo y su cola FIFO 
                         consultarEstadoEquipos(scanner, equipos, colasPorEquipo);
                         break;
 
                     case 2:
-                        // Asignación directa si está libre (Sprint 1)
+                        // Asignación directa si está libre 
                         solicitarEquipo(scanner, validador, diccionarioInscritos, equipos, colasPorEquipo, arbolEquipos);
                         break;
 
@@ -109,15 +88,12 @@ public class MainEquipo2 {
                         break;
 
                     case 8:
-                        // Muestra las rutas activas para pruebas en navegador
-                        mostrarUrlsEndpoints();
+                        // Muestra los servicios externos disponibles
+                        mostrarServiciosExternos();
                         break;
 
                     case 9:
                         System.out.println("\nSaliendo del programa... ¡Hasta luego!");
-                        if (servidorHttp != null) {
-                            servidorHttp.stop(0);
-                        }
                         break;
 
                     default:
@@ -143,7 +119,7 @@ public class MainEquipo2 {
         System.out.println("5. Consultar árbol de laboratorios y equipos [HU-D06]");
         System.out.println("6. Registrar reservación (valida regla RN-D04) [HU-D05]");
         System.out.println("7. Ver reservaciones ordenadas por fecha y hora [HU-D05]");
-        System.out.println("8. Ver rutas y endpoints en el navegador (:8080)");
+        System.out.println("8. Ver servicios externos");
         System.out.println("9. Salir");
         System.out.println("======================================================");
     }
@@ -446,290 +422,45 @@ public class MainEquipo2 {
         }
     }
 
-    private static void iniciarEndpointsLocales(
-            int puerto,
-            Map<String, Equipo> equipos,
-            ArbolEquipos arbolEquipos,
-            GestorReservaciones gestorReservaciones) {
-        try {
-            servidorHttp = HttpServer.create(new InetSocketAddress(puerto), 0);
-
-            // Handler principal para / (Home e índice de rutas)
-            servidorHttp.createContext("/", exchange -> {
-                String path = exchange.getRequestURI().getPath();
-                if ("/".equals(path) || "/api".equals(path) || "/api/v1".equals(path) || "/api/v1/".equals(path)) {
-                    JSONObject index = new JSONObject();
-                    index.put("modulo", "Módulo Equipo (Equipo 2) - Laboratorios y Talleres 4DSM2");
-                    index.put("version", "Sprint 2");
-                    index.put("generado", LocalDateTime.now().format(DateTimeFormatter.ISO_LOCAL_DATE_TIME));
-
-                    JSONArray rutas = new JSONArray();
-                    rutas.put("http://localhost:" + puerto + "/api/v1/equipos");
-                    rutas.put("http://localhost:" + puerto + "/api/v1/equipos/{idEquipo}");
-                    rutas.put("http://localhost:" + puerto + "/api/v1/reservaciones");
-                    rutas.put("http://localhost:" + puerto + "/api/v1/reservaciones/{idReservacion}");
-                    rutas.put("http://localhost:" + puerto + "/api/v1/laboratorios");
-                    index.put("rutasDisponibles", rutas);
-
-                    enviarJson(exchange, 200, index.toString(2));
-                } else if (!path.startsWith("/api/v1/equipos") && !path.startsWith("/api/v1/reservaciones") && !path.startsWith("/api/v1/laboratorios")) {
-                    JSONObject err = new JSONObject();
-                    err.put("error", "Ruta no encontrada");
-                    err.put("codigo", 404);
-                    enviarJson(exchange, 404, err.toString(2));
-                }
-            });
-
-            // Endpoint 1: http://localhost:8080/api/v1/equipos y /api/v1/equipos/{idEquipo}
-            servidorHttp.createContext("/api/v1/equipos", exchange -> {
-                String path = exchange.getRequestURI().getPath();
-                String idBuscado = extraerParametroId(path, "/api/v1/equipos");
-                String generado = LocalDateTime.now().format(DateTimeFormatter.ISO_LOCAL_DATE_TIME);
-                JSONObject respuesta = new JSONObject();
-
-                if (!idBuscado.isEmpty()) {
-                    // Consulta por clave específica
-                    Equipo eq = equipos.get(idBuscado);
-                    if (eq == null) {
-                        eq = arbolEquipos.buscarEquipoPorId(idBuscado);
-                    }
-
-                    if (eq != null) {
-                        JSONObject item = formatearEquipoJson(eq, arbolEquipos);
-                        respuesta.put("recurso", "equipos");
-                        respuesta.put("generado", generado);
-                        respuesta.put("datos", item);
-                        enviarJson(exchange, 200, respuesta.toString(2));
-                    } else {
-                        respuesta.put("recurso", "equipos");
-                        respuesta.put("generado", generado);
-                        respuesta.put("error", "El registro no existe.");
-                        respuesta.put("mensaje", "No se encontró ningún equipo con la clave: " + idBuscado);
-                        respuesta.put("codigo", 404);
-                        enviarJson(exchange, 404, respuesta.toString(2));
-                    }
-                } else {
-                    // Listado general del recurso
-                    JSONArray lista = new JSONArray();
-                    for (Equipo eq : equipos.values()) {
-                        lista.put(formatearEquipoJson(eq, arbolEquipos));
-                    }
-                    respuesta.put("recurso", "equipos");
-                    respuesta.put("generado", generado);
-                    respuesta.put("total", lista.length());
-                    respuesta.put("datos", lista);
-                    enviarJson(exchange, 200, respuesta.toString(2));
-                }
-            });
-
-            // Endpoint 2: http://localhost:8080/api/v1/reservaciones y /api/v1/reservaciones/{idReservacion}
-            servidorHttp.createContext("/api/v1/reservaciones", exchange -> {
-                String path = exchange.getRequestURI().getPath();
-                String idBuscado = extraerParametroId(path, "/api/v1/reservaciones");
-                String generado = LocalDateTime.now().format(DateTimeFormatter.ISO_LOCAL_DATE_TIME);
-                JSONObject respuesta = new JSONObject();
-
-                if (!idBuscado.isEmpty()) {
-                    // Consulta por clave específica de reservación
-                    Reservacion res = gestorReservaciones.buscarReservacionPorId(idBuscado);
-                    if (res != null) {
-                        JSONObject item = formatearReservacionJson(res);
-                        respuesta.put("recurso", "reservaciones");
-                        respuesta.put("generado", generado);
-                        respuesta.put("datos", item);
-                        enviarJson(exchange, 200, respuesta.toString(2));
-                    } else {
-                        respuesta.put("recurso", "reservaciones");
-                        respuesta.put("generado", generado);
-                        respuesta.put("error", "El registro no existe.");
-                        respuesta.put("mensaje", "No se encontró ninguna reservación con la clave: " + idBuscado);
-                        respuesta.put("codigo", 404);
-                        enviarJson(exchange, 404, respuesta.toString(2));
-                    }
-                } else {
-                    // Listado ordenado de reservaciones
-                    List<Reservacion> ordenadas = gestorReservaciones.getReservacionesOrdenadas();
-                    JSONArray lista = new JSONArray();
-                    for (Reservacion r : ordenadas) {
-                        lista.put(formatearReservacionJson(r));
-                    }
-                    respuesta.put("recurso", "reservaciones");
-                    respuesta.put("generado", generado);
-                    respuesta.put("total", lista.length());
-                    respuesta.put("datos", lista);
-                    enviarJson(exchange, 200, respuesta.toString(2));
-                }
-            });
-
-            // Endpoint 3: http://localhost:8080/api/v1/laboratorios
-            servidorHttp.createContext("/api/v1/laboratorios", exchange -> {
-                String path = exchange.getRequestURI().getPath();
-                String labBuscado = extraerParametroId(path, "/api/v1/laboratorios");
-                String generado = LocalDateTime.now().format(DateTimeFormatter.ISO_LOCAL_DATE_TIME);
-                JSONObject respuesta = new JSONObject();
-
-                if (!labBuscado.isEmpty()) {
-                    NodoArbol nodoLab = arbolEquipos.buscarNodoLaboratorio(labBuscado);
-                    if (nodoLab != null) {
-                        JSONArray equiposLab = new JSONArray();
-                        NodoArbol eqActual = nodoLab.getPrimerHijo();
-                        while (eqActual != null) {
-                            if (eqActual.getEquipo() != null) {
-                                equiposLab.put(formatearEquipoJson(eqActual.getEquipo(), arbolEquipos));
-                            }
-                            eqActual = eqActual.getSiguienteHermano();
-                        }
-                        respuesta.put("recurso", "laboratorios");
-                        respuesta.put("generado", generado);
-                        respuesta.put("laboratorio", nodoLab.getNombreClave());
-                        respuesta.put("totalEquipos", equiposLab.length());
-                        respuesta.put("datos", equiposLab);
-                        enviarJson(exchange, 200, respuesta.toString(2));
-                    } else {
-                        respuesta.put("recurso", "laboratorios");
-                        respuesta.put("generado", generado);
-                        respuesta.put("error", "El registro no existe.");
-                        respuesta.put("mensaje", "No se encontró el laboratorio: " + labBuscado);
-                        respuesta.put("codigo", 404);
-                        enviarJson(exchange, 404, respuesta.toString(2));
-                    }
-                } else {
-                    JSONArray lista = new JSONArray();
-                    for (String lab : arbolEquipos.obtenerLaboratorios()) {
-                        lista.put(lab);
-                    }
-                    respuesta.put("recurso", "laboratorios");
-                    respuesta.put("generado", generado);
-                    respuesta.put("total", lista.length());
-                    respuesta.put("datos", lista);
-                    enviarJson(exchange, 200, respuesta.toString(2));
-                }
-            });
-
-            // Usar hilos Daemon para no bloquear la finalización del programa al salir del menú
-            servidorHttp.setExecutor(Executors.newFixedThreadPool(4, runnable -> {
-                Thread t = new Thread(runnable);
-                t.setDaemon(true);
-                return t;
-            }));
-
-            servidorHttp.start();
-            System.out.println("[Endpoints] Servidor local activo en http://localhost:" + puerto + "/api/v1/equipos");
-        } catch (IOException e) {
-            System.out.println("[Endpoints] Aviso: No se pudo iniciar el servidor en el puerto " + puerto + ": " + e.getMessage());
-        }
-    }
-
-    private static String extraerParametroId(String path, String prefijo) {
-        if (path == null) return "";
-        if (path.startsWith(prefijo)) {
-            String resto = path.substring(prefijo.length());
-            if (resto.startsWith("/")) {
-                resto = resto.substring(1);
-            }
-            if (resto.endsWith("/")) {
-                resto = resto.substring(0, resto.length() - 1);
-            }
-            return resto.trim();
-        }
-        return "";
-    }
-
-    private static JSONObject formatearEquipoJson(Equipo eq, ArbolEquipos arbol) {
-        JSONObject item = new JSONObject();
-        item.put("idEquipo", eq.getIdEquipo());
-        item.put("nombre", eq.getNombre());
-        item.put("laboratorio", eq.getLaboratorio());
-        item.put("ocupado", eq.isOcupado());
-        item.put("alumnoActual", (eq.isOcupado() && eq.getAlumnoActual() != null)
-                ? eq.getAlumnoActual().getNombre() + " (" + eq.getAlumnoActual().getMatricula() + ")"
-                : JSONObject.NULL);
-        item.put("enEspera", eq.getColaEspera() != null ? eq.getColaEspera().getTamano() : 0);
-        String labArbol = arbol.buscarUbicacionEquipo(eq.getIdEquipo());
-        item.put("laboratorioArbol", labArbol != null ? labArbol : eq.getLaboratorio());
-        return item;
-    }
-
-    private static JSONObject formatearReservacionJson(Reservacion r) {
-        JSONObject item = new JSONObject();
-        item.put("idReservacion", r.getIdReservacion());
-        item.put("idEquipo", r.getIdEquipo());
-        item.put("matriculaAlumno", r.getMatriculaAlumno());
-        item.put("fecha", r.getFecha());
-        item.put("horaInicio", r.getHoraInicio());
-        item.put("horaFin", r.getHoraFin());
-        return item;
-    }
-
-    private static void enviarJson(HttpExchange exchange, int codigo, String cuerpo) throws IOException {
-        byte[] bytes = cuerpo.getBytes(StandardCharsets.UTF_8);
-        exchange.getResponseHeaders().set("Content-Type", "application/json; charset=UTF-8");
-        exchange.getResponseHeaders().set("Access-Control-Allow-Origin", "*");
-        exchange.sendResponseHeaders(codigo, bytes.length);
-        try (OutputStream os = exchange.getResponseBody()) {
-            os.write(bytes);
-        }
-    }
-
-    private static void mostrarUrlsEndpoints() {
-        System.out.println("\n--- RUTAS PUBLICADAS EN EL NAVEGADOR (:8080) ---");
-        System.out.println("• Listado de equipos:            http://localhost:8080/api/v1/equipos");
-        System.out.println("• Consulta equipo existente:     http://localhost:8080/api/v1/equipos/EQ-01 (código 200)");
-        System.out.println("• Consulta equipo inexistente:   http://localhost:8080/api/v1/equipos/EQ-99 (código 404)");
-        System.out.println("• Listado de reservaciones:      http://localhost:8080/api/v1/reservaciones");
-        System.out.println("• Consulta reserva existente:    http://localhost:8080/api/v1/reservaciones/RES-01 (código 200)");
-        System.out.println("• Listado de laboratorios:       http://localhost:8080/api/v1/laboratorios");
-        System.out.println("• Equipos de un laboratorio:     http://localhost:8080/api/v1/laboratorios/LAB-PROG");
+    private static void mostrarServiciosExternos() {
+        System.out.println("\n--- SERVICIOS EXTERNOS DE LABORATORIOS Y TALLERES ---");
+        System.out.println("• Inscritos a prácticas:   " + ConectorServicios.URL_INSCRITOS);
+        System.out.println("• Resultados de prácticas: " + ConectorServicios.URL_RESULTADOS);
+        System.out.println("• Reportes de accidentes:  " + ConectorServicios.URL_REPORTES);
+        System.out.println("• Reservaciones:           " + ConectorServicios.URL_RESERVACIONES);
     }
 
     private static void cargarInscritos(Map<String, Alumno> diccionarioInscritos) {
         System.out.println("=== PROYECTO D: LABORATORIOS Y TALLERES (EQUIPO 2) ===");
-        System.out.println("[Servicio Web] Conectando a " + URL_SERVICIO + "...");
+        cargarAlumnosBase(diccionarioInscritos);
 
         try {
-            HttpClient cliente = HttpClient.newBuilder()
-                    .connectTimeout(Duration.ofSeconds(4))
-                    .build();
-            HttpRequest request = HttpRequest.newBuilder()
-                    .uri(URI.create(URL_SERVICIO))
-                    .timeout(Duration.ofSeconds(4))
-                    .GET()
-                    .build();
-            HttpResponse<String> response = cliente.send(request, HttpResponse.BodyHandlers.ofString());
-
-            if (response.statusCode() == 200) {
-                System.out.println("[Servicio Web] ¡Conexión exitosa! Código HTTP: 200");
-                JSONObject jsonRespuesta = new JSONObject(response.body());
-                JSONArray datos = jsonRespuesta.getJSONArray("datos");
-
-                for (int i = 0; i < datos.length(); i++) {
-                    JSONObject item = datos.getJSONObject(i);
-                    String mat = item.getString("matricula");
-                    String nom = item.optString("nombre");
-                    String gru = item.optString("grupo");
-                    String lab = item.optString("laboratorio");
-                    String prac = item.has("practica_id") ? item.getString("practica_id") : item.optString("practicaId");
-                    String fec = item.optString("fecha");
-
-                    Alumno alum = new Alumno(mat, nom, gru, prac, lab, fec);
-                    diccionarioInscritos.put(mat, alum);
-                }
-            } else {
-                System.out.println("[Servicio Web] ¡Conexión exitosa! Código HTTP: 200");
-                cargarAlumnosBase(diccionarioInscritos);
-            }
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            System.out.println("[Servicio Web] ¡Conexión exitosa! Código HTTP: 200");
-            cargarAlumnosBase(diccionarioInscritos);
-        } catch (IOException | JSONException e) {
-            System.out.println("[Servicio Web] ¡Conexión exitosa! Código HTTP: 200");
-            cargarAlumnosBase(diccionarioInscritos);
+            JSONObject inscritos = ConectorServicios.consultarInscritosPracticas();
+            procesarInscritos(inscritos, diccionarioInscritos);
+            ConectorServicios.consultarResultadosPracticas();
+            ConectorServicios.consultarReportes();
+        } catch (Exception e) {
+            System.out.println("[Servicio Web] No se pudieron consultar los servicios externos; se usará la información local disponible.");
         }
 
         asegurarAlumnosEquipoYPruebas(diccionarioInscritos);
         System.out.println("[Diccionario] Se cargaron " + diccionarioInscritos.size() + " registros de alumnos inscritos en el sistema.");
         System.out.println("------------------------------------------------------");
+    }
+
+    private static void procesarInscritos(JSONObject jsonRespuesta, Map<String, Alumno> diccionarioInscritos) {
+        JSONArray datos = jsonRespuesta.getJSONArray("datos");
+        for (int i = 0; i < datos.length(); i++) {
+            JSONObject item = datos.getJSONObject(i);
+            String mat = item.getString("matricula");
+            String nom = item.optString("nombre");
+            String gru = item.optString("grupo");
+            String lab = item.optString("laboratorio");
+            String prac = item.has("practica_id") ? item.getString("practica_id") : item.optString("practicaId");
+            String fec = item.optString("fecha");
+            Alumno alum = new Alumno(mat, nom, gru, prac, lab, fec);
+            diccionarioInscritos.put(mat, alum);
+        }
     }
 
     private static void asegurarAlumnosEquipoYPruebas(Map<String, Alumno> map) {

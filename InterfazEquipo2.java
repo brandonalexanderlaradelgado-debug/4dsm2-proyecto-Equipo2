@@ -1,28 +1,15 @@
 // Equipo 2 - Módulo: Equipo (4DSM2 - Sprint 2)
 // Interfaz Gráfica Swing con las mismas opciones del menú de MainEquipo2
-import com.sun.net.httpserver.HttpExchange;
-import com.sun.net.httpserver.HttpServer;
 import java.awt.*;
 import java.awt.Desktop;
 import java.awt.event.KeyAdapter;
 import java.awt.event.KeyEvent;
-import java.io.IOException;
-import java.io.OutputStream;
-import java.net.InetSocketAddress;
 import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
-import java.nio.charset.StandardCharsets;
-import java.time.Duration;
-import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.Executors;
 import javax.swing.*;
 import javax.swing.border.EmptyBorder;
 import javax.swing.border.LineBorder;
@@ -37,6 +24,8 @@ import org.json.JSONObject;
 
 public class InterfazEquipo2 extends JFrame {
 
+    @java.io.Serial
+    private static final long serialVersionUID = 1L;
     private static final Color COLOR_PRIMARIO = new Color(30, 58, 138);
     private static final Color COLOR_ACENTO = new Color(37, 99, 235);
     private static final Color COLOR_EXITO = new Color(22, 163, 74);
@@ -45,20 +34,15 @@ public class InterfazEquipo2 extends JFrame {
     private static final Color COLOR_TARJETA = Color.WHITE;
     private static final Color COLOR_BORDE = new Color(203, 213, 225);
     private static final Color COLOR_TEXTO = new Color(15, 23, 42);
-    private static final int PUERTO_HTTP = 8080;
-
-    private static final String URL_SERVICIO = "https://servicios-proyecto-ed.vercel.app/api/v1/inscritos_practicas";
     private static final String[] IDS_BASE = {"EQ-01", "EQ-02", "EQ-03", "EQ-04", "EQ-05", "EQ-Q01", "EQ-E01", "EQ-R01", "EQ-M01"};
 
-    private static HttpServer servidorHttp = null;
+    private transient final Map<String, Alumno> diccionarioInscritos = new LinkedHashMap<>();
+    private transient final Map<String, Equipo> equipos = new HashMap<>();
+    private transient final Map<String, ColaEspera<Alumno>> colasPorEquipo = new HashMap<>();
+    private transient final ArbolEquipos arbolEquipos = new ArbolEquipos();
+    private transient final GestorReservaciones gestorReservaciones = new GestorReservaciones();
 
-    private final Map<String, Alumno> diccionarioInscritos = new LinkedHashMap<>();
-    private final Map<String, Equipo> equipos = new HashMap<>();
-    private final Map<String, ColaEspera<Alumno>> colasPorEquipo = new HashMap<>();
-    private final ArbolEquipos arbolEquipos = new ArbolEquipos();
-    private final GestorReservaciones gestorReservaciones = new GestorReservaciones();
-
-    // Endpoints (:8080)
+    // Servicios externos
     private JLabel lblEstadoServidor;
 
     private JTabbedPane pestanas;
@@ -83,6 +67,7 @@ public class InterfazEquipo2 extends JFrame {
     private JTextField txtMatriculaRes, txtFechaRes, txtHoraRes, txtHoraFinRes;
     private DefaultTableModel modeloTablaRes;
 
+    @SuppressWarnings("this-escape")
     public InterfazEquipo2() {
         cargarDatosDelMain();
 
@@ -105,7 +90,7 @@ public class InterfazEquipo2 extends JFrame {
         pestanas.addTab("Solicitar / Cola / Liberar", crearPanelOperacionesEquipo());
         pestanas.addTab("Árbol Labs (HU-D06)", crearPanelArbol());
         pestanas.addTab("Reservaciones (HU-D05)", crearPanelReservaciones());
-        pestanas.addTab("8. Endpoints (:8080)", crearPanelEndpoints());
+        pestanas.addTab("Servicios externos", crearPanelEndpoints());
 
         add(pestanas, BorderLayout.CENTER);
 
@@ -114,8 +99,8 @@ public class InterfazEquipo2 extends JFrame {
         actualizarVistaArbol();
         refrescarTablaReservaciones();
 
-        // Iniciar servidor HTTP igual que MainEquipo2 (opción 8)
-        iniciarEndpointsLocales(PUERTO_HTTP);
+        // Iniciar verificación de servicios externos
+        verificarServiciosExternos();
     }
 
     private JPanel crearEncabezado() {
@@ -158,24 +143,24 @@ public class InterfazEquipo2 extends JFrame {
         cargarAlumnosBase(diccionarioInscritos);
         asegurarAlumnosEquipoYPruebas(diccionarioInscritos);
 
-        try {
-            HttpClient cliente = HttpClient.newBuilder()
-                    .connectTimeout(Duration.ofSeconds(2))
-                    .build();
-            HttpRequest request = HttpRequest.newBuilder()
-                    .uri(URI.create(URL_SERVICIO))
-                    .timeout(Duration.ofSeconds(2))
-                    .GET()
-                    .build();
-            HttpResponse<String> response = cliente.send(request, HttpResponse.BodyHandlers.ofString());
-            if (response.statusCode() == 200) {
-                parsearAlumnosDesdeJsonSimple(response.body(), diccionarioInscritos);
+        new Thread(() -> {
+            try {
+                JSONObject inscritos = ConectorServicios.consultarInscritosPracticas();
+                ConectorServicios.consultarResultadosPracticas();
+                ConectorServicios.consultarReportes();
+                SwingUtilities.invokeLater(() -> {
+                    try {
+                        procesarInscritos(inscritos, diccionarioInscritos);
+                        refrescarCombosEquipos();
+                        consultarEstadoEquipos(txtIdConsulta != null ? txtIdConsulta.getText().trim() : "");
+                        actualizarVistaArbol();
+                        refrescarTablaReservaciones();
+                    } catch (Exception ignored) {
+                    }
+                });
+            } catch (Exception ignored) {
             }
-        } catch (IOException | InterruptedException ignored) {
-            if (Thread.currentThread().isInterrupted()) {
-                Thread.currentThread().interrupt();
-            }
-        }
+        }, "carga-servicios-externos").start();
 
         Alumno alumnoBrandon = diccionarioInscritos.get("20261001");
         if (alumnoBrandon == null) {
@@ -750,6 +735,7 @@ public class InterfazEquipo2 extends JFrame {
             if (registrada) {
                 refrescarTablaReservaciones();
                 txtMatriculaRes.setText("");
+                enviarReservacionRemota(nueva);
                 JOptionPane.showMessageDialog(this, "✅ ¡Éxito! Reservación " + idRes + " guardada y agenda ordenada cronológicamente.");
             } else {
                 JOptionPane.showMessageDialog(this,
@@ -767,6 +753,27 @@ public class InterfazEquipo2 extends JFrame {
     }
 
 
+
+    private void enviarReservacionRemota(Reservacion r) {
+        JSONObject datos = new JSONObject();
+        datos.put("id_reservacion", r.getIdReservacion());
+        datos.put("equipo_id", r.getIdEquipo());
+        datos.put("matricula", r.getMatriculaAlumno());
+        datos.put("fecha", r.getFecha());
+        datos.put("hora_inicio", r.getHoraInicio());
+        datos.put("hora_fin", r.getHoraFin());
+
+        ConectorServicios.publicarReservacion(datos).whenComplete((exito, error) ->
+            SwingUtilities.invokeLater(() -> {
+                if (!Boolean.TRUE.equals(exito)) {
+                    JOptionPane.showMessageDialog(this,
+                            "La reservación " + r.getIdReservacion() + " se guardó localmente,\n"
+                            + "pero no se pudo enviar a la API. Quedó en la lista de pendientes ("
+                            + ConectorServicios.totalReservasPendientes() + ").",
+                            "Servicios externos no disponibles", JOptionPane.WARNING_MESSAGE);
+                }
+            }));
+    }
 
     private void refrescarTablaReservaciones() {
         modeloTablaRes.setRowCount(0);
@@ -821,46 +828,25 @@ public class InterfazEquipo2 extends JFrame {
         if (actualOp != null) comboEquiposOp.setSelectedItem(actualOp);
         if (actualRes != null) comboEquiposRes.setSelectedItem(actualRes);
         if (comboEquiposOp.getItemCount() > 0 && txtIdEquipoOp.getText().trim().isEmpty()) {
-            String primero = (String) comboEquiposOp.getItemAt(0);
+            String primero = comboEquiposOp.getItemAt(0);
             txtIdEquipoOp.setText(primero.split(" - ")[0].trim());
         }
     }
 
-    private static void parsearAlumnosDesdeJsonSimple(String json, Map<String, Alumno> map) {
-        int idxDatos = json.indexOf("\"datos\"");
-        if (idxDatos == -1) return;
-        int startArr = json.indexOf('[', idxDatos);
-        int endArr = json.lastIndexOf(']');
-        if (startArr == -1 || endArr == -1 || endArr <= startArr) return;
-
-        String contenido = json.substring(startArr + 1, endArr);
-        String[] objetos = contenido.split("\\}\\s*,\\s*\\{");
-        for (String rawObj : objetos) {
-            String obj = rawObj.replace("{", "").replace("}", "");
-            String mat = extraerCampoJson(obj, "matricula");
-            if (!mat.isEmpty()) {
-                String nom = extraerCampoJson(obj, "nombre");
-                String gru = extraerCampoJson(obj, "grupo");
-                String lab = extraerCampoJson(obj, "laboratorio");
-                String prac = extraerCampoJson(obj, "practica_id");
-                if (prac.isEmpty()) prac = extraerCampoJson(obj, "practicaId");
-                String fec = extraerCampoJson(obj, "fecha");
-                map.put(mat, new Alumno(mat, nom, gru, prac, lab, fec));
-            }
+    private static void procesarInscritos(JSONObject jsonRespuesta, Map<String, Alumno> map) {
+        JSONArray datos = jsonRespuesta.getJSONArray("datos");
+        for (int i = 0; i < datos.length(); i++) {
+            JSONObject item = datos.getJSONObject(i);
+            String mat = item.getString("matricula");
+            map.put(mat, new Alumno(
+                    mat,
+                    item.optString("nombre"),
+                    item.optString("grupo"),
+                    item.has("practica_id") ? item.getString("practica_id") : item.optString("practicaId"),
+                    item.optString("laboratorio"),
+                    item.optString("fecha")
+            ));
         }
-    }
-
-    private static String extraerCampoJson(String obj, String campo) {
-        String patron = "\"" + campo + "\"";
-        int p = obj.indexOf(patron);
-        if (p == -1) return "";
-        int dosPuntos = obj.indexOf(':', p + patron.length());
-        if (dosPuntos == -1) return "";
-        int primeraComilla = obj.indexOf('"', dosPuntos + 1);
-        if (primeraComilla == -1) return "";
-        int segundaComilla = obj.indexOf('"', primeraComilla + 1);
-        if (segundaComilla == -1) return "";
-        return obj.substring(primeraComilla + 1, segundaComilla);
     }
 
     private static void asegurarAlumnosEquipoYPruebas(Map<String, Alumno> map) {
@@ -982,48 +968,60 @@ public class InterfazEquipo2 extends JFrame {
     }
 
 
-    // ==================== PESTAÑA 8: ENDPOINTS (:8080) ====================
+    // ==================== SERVICIOS EXTERNOS ====================
+    private void verificarServiciosExternos() {
+        new Thread(() -> {
+            try {
+                ConectorServicios.consultarInscritosPracticas();
+                ConectorServicios.consultarResultadosPracticas();
+                ConectorServicios.consultarReportes();
+                SwingUtilities.invokeLater(() -> {
+                    if (lblEstadoServidor != null) {
+                        lblEstadoServidor.setText("Servicios externos conectados");
+                        lblEstadoServidor.setForeground(COLOR_EXITO);
+                    }
+                });
+            } catch (Exception e) {
+                SwingUtilities.invokeLater(() -> {
+                    if (lblEstadoServidor != null) {
+                        lblEstadoServidor.setText("Servicios externos no disponibles; la aplicación continúa");
+                        lblEstadoServidor.setForeground(COLOR_ALERTA);
+                    }
+                });
+            }
+        }, "verificador-servicios-externos").start();
+    }
+
     private JPanel crearPanelEndpoints() {
         JPanel contenedor = new JPanel(new BorderLayout(14, 14));
         contenedor.setBackground(COLOR_FONDO);
         contenedor.setBorder(new EmptyBorder(12, 8, 8, 8));
 
-        // --- Tarjeta de estado del servidor ---
-        JPanel cardEstado = crearTarjeta("8. Rutas y Endpoints en el Navegador (:" + PUERTO_HTTP + ")");
+        JPanel cardEstado = crearTarjeta("Servicios externos");
         JPanel filaEstado = new JPanel(new BorderLayout(12, 0));
         filaEstado.setOpaque(false);
 
-        lblEstadoServidor = new JLabel("⏳ Iniciando servidor...");
+        lblEstadoServidor = new JLabel("⏳ Verificando servicios...");
         lblEstadoServidor.setFont(new Font("Segoe UI", Font.BOLD, 13));
         lblEstadoServidor.setForeground(COLOR_ALERTA);
 
-        JButton btnReiniciar = crearBoton("Reiniciar Servidor", COLOR_ALERTA);
-        btnReiniciar.addActionListener(e -> {
-            if (servidorHttp != null) { servidorHttp.stop(0); servidorHttp = null; }
-            iniciarEndpointsLocales(PUERTO_HTTP);
-        });
+        JButton btnVerificar = crearBoton("Verificar", COLOR_PRIMARIO);
+        btnVerificar.addActionListener(e -> verificarServiciosExternos());
 
         filaEstado.add(lblEstadoServidor, BorderLayout.CENTER);
-        filaEstado.add(btnReiniciar, BorderLayout.EAST);
+        filaEstado.add(btnVerificar, BorderLayout.EAST);
         cardEstado.add(filaEstado, BorderLayout.CENTER);
 
-        // --- Tarjeta de rutas con botones para abrir en navegador ---
-        JPanel cardRutas = crearTarjeta("Rutas disponibles — haz clic en \"Abrir\" para probarlas en el navegador");
+        JPanel cardRutas = crearTarjeta("Rutas disponibles en la API remota");
         JPanel listaRutas = new JPanel();
         listaRutas.setLayout(new BoxLayout(listaRutas, BoxLayout.Y_AXIS));
         listaRutas.setOpaque(false);
 
         String[][] rutas = {
-            {"Listado de equipos",           "http://localhost:" + PUERTO_HTTP + "/api/v1/equipos"},
-            {"Consulta equipo existente",     "http://localhost:" + PUERTO_HTTP + "/api/v1/equipos/EQ-01"},
-            {"Consulta equipo inexistente",   "http://localhost:" + PUERTO_HTTP + "/api/v1/equipos/EQ-99"},
-            {"Listado de reservaciones",      "http://localhost:" + PUERTO_HTTP + "/api/v1/reservaciones"},
-            {"Consulta reservación existente","http://localhost:" + PUERTO_HTTP + "/api/v1/reservaciones/RES-01"},
-            {"Consulta reservación inexistente","http://localhost:" + PUERTO_HTTP + "/api/v1/reservaciones/RES-99"},
-            {"Listado de laboratorios",       "http://localhost:" + PUERTO_HTTP + "/api/v1/laboratorios"},
-            {"Equipos en LAB-PROG",           "http://localhost:" + PUERTO_HTTP + "/api/v1/laboratorios/LAB-PROG"},
-            {"Equipos en LAB-QUIM",           "http://localhost:" + PUERTO_HTTP + "/api/v1/laboratorios/LAB-QUIM"},
-            {"Equipos en LAB-REDES",          "http://localhost:" + PUERTO_HTTP + "/api/v1/laboratorios/LAB-REDES"},
+            {"Inscritos a prácticas",   ConectorServicios.URL_INSCRITOS},
+            {"Resultados de prácticas", ConectorServicios.URL_RESULTADOS},
+            {"Reportes de accidentes",  ConectorServicios.URL_REPORTES},
+            {"Reservaciones",           ConectorServicios.URL_RESERVACIONES},
         };
 
         for (String[] ruta : rutas) {
@@ -1068,7 +1066,6 @@ public class InterfazEquipo2 extends JFrame {
 
         cardRutas.add(new JScrollPane(listaRutas), BorderLayout.CENTER);
 
-        // --- Nota informativa ---
         JPanel cardNota = crearTarjeta("Formato de respuesta JSON");
         JTextArea areaNota = new JTextArea(
             "Listado:  { \"recurso\": \"...\", \"generado\": \"...\", \"total\": ..., \"datos\": [...] }\n"
@@ -1085,195 +1082,6 @@ public class InterfazEquipo2 extends JFrame {
         contenedor.add(cardRutas, BorderLayout.CENTER);
         contenedor.add(cardNota, BorderLayout.SOUTH);
         return contenedor;
-    }
-
-    private void iniciarEndpointsLocales(int puerto) {
-        try {
-            servidorHttp = HttpServer.create(new InetSocketAddress(puerto), 0);
-
-            // Raíz / índice de rutas
-            servidorHttp.createContext("/", exchange -> {
-                String path = exchange.getRequestURI().getPath();
-                if ("/".equals(path) || "/api".equals(path) || "/api/v1".equals(path) || "/api/v1/".equals(path)) {
-                    JSONObject index = new JSONObject();
-                    index.put("modulo", "Módulo Equipo (Equipo 2) - Laboratorios y Talleres 4DSM2");
-                    index.put("version", "Sprint 2");
-                    index.put("generado", LocalDateTime.now().format(DateTimeFormatter.ISO_LOCAL_DATE_TIME));
-                    JSONArray rutasJson = new JSONArray();
-                    rutasJson.put("http://localhost:" + puerto + "/api/v1/equipos");
-                    rutasJson.put("http://localhost:" + puerto + "/api/v1/reservaciones");
-                    rutasJson.put("http://localhost:" + puerto + "/api/v1/laboratorios");
-                    index.put("rutasDisponibles", rutasJson);
-                    enviarJson(exchange, 200, index.toString(2));
-                } else if (!path.startsWith("/api/v1/equipos")
-                        && !path.startsWith("/api/v1/reservaciones")
-                        && !path.startsWith("/api/v1/laboratorios")) {
-                    JSONObject err = new JSONObject();
-                    err.put("error", "Ruta no encontrada"); err.put("codigo", 404);
-                    enviarJson(exchange, 404, err.toString(2));
-                }
-            });
-
-            // /api/v1/equipos y /api/v1/equipos/{id}
-            servidorHttp.createContext("/api/v1/equipos", exchange -> {
-                String path = exchange.getRequestURI().getPath();
-                String idBuscado = extraerParametroId(path, "/api/v1/equipos");
-                String generado = LocalDateTime.now().format(DateTimeFormatter.ISO_LOCAL_DATE_TIME);
-                JSONObject respuesta = new JSONObject();
-                if (!idBuscado.isEmpty()) {
-                    Equipo eq = equipos.get(idBuscado);
-                    if (eq == null) eq = arbolEquipos.buscarEquipoPorId(idBuscado);
-                    if (eq != null) {
-                        respuesta.put("recurso", "equipos"); respuesta.put("generado", generado);
-                        respuesta.put("datos", formatearEquipoJson(eq));
-                        enviarJson(exchange, 200, respuesta.toString(2));
-                    } else {
-                        respuesta.put("recurso", "equipos"); respuesta.put("generado", generado);
-                        respuesta.put("error", "El registro no existe.");
-                        respuesta.put("mensaje", "No se encontró ningún equipo con la clave: " + idBuscado);
-                        respuesta.put("codigo", 404);
-                        enviarJson(exchange, 404, respuesta.toString(2));
-                    }
-                } else {
-                    JSONArray lista = new JSONArray();
-                    for (Equipo eq : equipos.values()) lista.put(formatearEquipoJson(eq));
-                    respuesta.put("recurso", "equipos"); respuesta.put("generado", generado);
-                    respuesta.put("total", lista.length()); respuesta.put("datos", lista);
-                    enviarJson(exchange, 200, respuesta.toString(2));
-                }
-            });
-
-            // /api/v1/reservaciones y /api/v1/reservaciones/{id}
-            servidorHttp.createContext("/api/v1/reservaciones", exchange -> {
-                String path = exchange.getRequestURI().getPath();
-                String idBuscado = extraerParametroId(path, "/api/v1/reservaciones");
-                String generado = LocalDateTime.now().format(DateTimeFormatter.ISO_LOCAL_DATE_TIME);
-                JSONObject respuesta = new JSONObject();
-                if (!idBuscado.isEmpty()) {
-                    Reservacion res = gestorReservaciones.buscarReservacionPorId(idBuscado);
-                    if (res != null) {
-                        respuesta.put("recurso", "reservaciones"); respuesta.put("generado", generado);
-                        respuesta.put("datos", formatearReservacionJson(res));
-                        enviarJson(exchange, 200, respuesta.toString(2));
-                    } else {
-                        respuesta.put("recurso", "reservaciones"); respuesta.put("generado", generado);
-                        respuesta.put("error", "El registro no existe.");
-                        respuesta.put("mensaje", "No se encontró ninguna reservación con la clave: " + idBuscado);
-                        respuesta.put("codigo", 404);
-                        enviarJson(exchange, 404, respuesta.toString(2));
-                    }
-                } else {
-                    JSONArray lista = new JSONArray();
-                    for (Reservacion r : gestorReservaciones.getReservacionesOrdenadas()) lista.put(formatearReservacionJson(r));
-                    respuesta.put("recurso", "reservaciones"); respuesta.put("generado", generado);
-                    respuesta.put("total", lista.length()); respuesta.put("datos", lista);
-                    enviarJson(exchange, 200, respuesta.toString(2));
-                }
-            });
-
-            // /api/v1/laboratorios y /api/v1/laboratorios/{clave}
-            servidorHttp.createContext("/api/v1/laboratorios", exchange -> {
-                String path = exchange.getRequestURI().getPath();
-                String labBuscado = extraerParametroId(path, "/api/v1/laboratorios");
-                String generado = LocalDateTime.now().format(DateTimeFormatter.ISO_LOCAL_DATE_TIME);
-                JSONObject respuesta = new JSONObject();
-                if (!labBuscado.isEmpty()) {
-                    NodoArbol nodoLab = arbolEquipos.buscarNodoLaboratorio(labBuscado);
-                    if (nodoLab != null) {
-                        JSONArray equiposLab = new JSONArray();
-                        NodoArbol eqActual = nodoLab.getPrimerHijo();
-                        while (eqActual != null) {
-                            if (eqActual.getEquipo() != null) equiposLab.put(formatearEquipoJson(eqActual.getEquipo()));
-                            eqActual = eqActual.getSiguienteHermano();
-                        }
-                        respuesta.put("recurso", "laboratorios"); respuesta.put("generado", generado);
-                        respuesta.put("laboratorio", nodoLab.getNombreClave());
-                        respuesta.put("totalEquipos", equiposLab.length());
-                        respuesta.put("datos", equiposLab);
-                        enviarJson(exchange, 200, respuesta.toString(2));
-                    } else {
-                        respuesta.put("recurso", "laboratorios"); respuesta.put("generado", generado);
-                        respuesta.put("error", "El registro no existe.");
-                        respuesta.put("mensaje", "No se encontró el laboratorio: " + labBuscado);
-                        respuesta.put("codigo", 404);
-                        enviarJson(exchange, 404, respuesta.toString(2));
-                    }
-                } else {
-                    JSONArray lista = new JSONArray();
-                    for (String lab : arbolEquipos.obtenerLaboratorios()) lista.put(lab);
-                    respuesta.put("recurso", "laboratorios"); respuesta.put("generado", generado);
-                    respuesta.put("total", lista.length()); respuesta.put("datos", lista);
-                    enviarJson(exchange, 200, respuesta.toString(2));
-                }
-            });
-
-            servidorHttp.setExecutor(Executors.newFixedThreadPool(4, runnable -> {
-                Thread t = new Thread(runnable);
-                t.setDaemon(true);
-                return t;
-            }));
-            servidorHttp.start();
-
-            // Actualizar etiqueta de estado en el hilo de Swing
-            SwingUtilities.invokeLater(() -> {
-                if (lblEstadoServidor != null) {
-                    lblEstadoServidor.setText("✅ Servidor activo en http://localhost:" + puerto + "/api/v1/...");
-                    lblEstadoServidor.setForeground(COLOR_EXITO);
-                }
-            });
-
-        } catch (IOException e) {
-            SwingUtilities.invokeLater(() -> {
-                if (lblEstadoServidor != null) {
-                    lblEstadoServidor.setText("❌ Puerto " + puerto + " ocupado: " + e.getMessage());
-                    lblEstadoServidor.setForeground(new Color(185, 28, 28));
-                }
-            });
-        }
-    }
-
-    private static String extraerParametroId(String path, String prefijo) {
-        if (path == null) return "";
-        if (path.startsWith(prefijo)) {
-            String resto = path.substring(prefijo.length());
-            if (resto.startsWith("/")) resto = resto.substring(1);
-            if (resto.endsWith("/")) resto = resto.substring(0, resto.length() - 1);
-            return resto.trim();
-        }
-        return "";
-    }
-
-    private JSONObject formatearEquipoJson(Equipo eq) {
-        JSONObject item = new JSONObject();
-        item.put("idEquipo", eq.getIdEquipo());
-        item.put("nombre", eq.getNombre());
-        item.put("laboratorio", eq.getLaboratorio());
-        item.put("ocupado", eq.isOcupado());
-        item.put("alumnoActual", (eq.isOcupado() && eq.getAlumnoActual() != null)
-                ? eq.getAlumnoActual().getNombre() + " (" + eq.getAlumnoActual().getMatricula() + ")"
-                : JSONObject.NULL);
-        ColaEspera<Alumno> cola = colasPorEquipo.get(eq.getIdEquipo());
-        item.put("enEspera", cola != null ? cola.getTamano() : 0);
-        return item;
-    }
-
-    private static JSONObject formatearReservacionJson(Reservacion r) {
-        JSONObject item = new JSONObject();
-        item.put("idReservacion", r.getIdReservacion());
-        item.put("idEquipo", r.getIdEquipo());
-        item.put("matriculaAlumno", r.getMatriculaAlumno());
-        item.put("fecha", r.getFecha());
-        item.put("horaInicio", r.getHoraInicio());
-        item.put("horaFin", r.getHoraFin());
-        return item;
-    }
-
-    private static void enviarJson(HttpExchange exchange, int codigo, String cuerpo) throws IOException {
-        byte[] bytes = cuerpo.getBytes(StandardCharsets.UTF_8);
-        exchange.getResponseHeaders().set("Content-Type", "application/json; charset=UTF-8");
-        exchange.getResponseHeaders().set("Access-Control-Allow-Origin", "*");
-        exchange.sendResponseHeaders(codigo, bytes.length);
-        try (OutputStream os = exchange.getResponseBody()) { os.write(bytes); }
     }
 
     public static void main(String[] args) {
