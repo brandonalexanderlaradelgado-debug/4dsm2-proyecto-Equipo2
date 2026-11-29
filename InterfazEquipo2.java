@@ -182,11 +182,16 @@ public class InterfazEquipo2 extends JFrame {
         gestorReservaciones.registrarReservacion(new Reservacion("RES-01", "EQ-02", "20261001", "2026-11-25", "10:00", "11:00"));
         gestorReservaciones.registrarReservacion(new Reservacion("RES-02", "EQ-01", "20261002", "2026-11-25", "08:00", "09:00"));
         gestorReservaciones.registrarReservacion(new Reservacion("RES-03", "EQ-02", "20261003", "2026-11-24", "14:00", "15:00"));
+        // Son datos de demostración: no se publican en el servicio del profesor
+        for (Reservacion r : gestorReservaciones.getReservacionesOrdenadas()) {
+            r.setDeMuestra(true);
+        }
     }
 
     private void registrarEquipoEnSistema(Equipo eq) {
         equipos.put(eq.getIdEquipo(), eq);
-        colasPorEquipo.putIfAbsent(eq.getIdEquipo(), new ColaEspera<>());
+        // Misma cola que usa el propio Equipo (una sola fila por equipo)
+        colasPorEquipo.put(eq.getIdEquipo(), eq.getColaEspera());
         arbolEquipos.agregarEquipo(eq);
     }
 
@@ -720,15 +725,29 @@ public class InterfazEquipo2 extends JFrame {
                 JOptionPane.showMessageDialog(this, "Completa fecha, hora de inicio y hora de fin.", "Datos incompletos", JOptionPane.WARNING_MESSAGE);
                 return;
             }
-            if (horaInicio.compareTo(horaFin) >= 0) {
+            if (GestorReservaciones.esHoraValida(horaInicio) && GestorReservaciones.esHoraValida(horaFin)
+                    && horaInicio.compareTo(horaFin) >= 0) {
                 JOptionPane.showMessageDialog(this,
                         "[Error]: La hora de inicio (" + horaInicio + ") debe ser anterior a la hora de fin (" + horaFin + ").",
                         "Horario inválido", JOptionPane.WARNING_MESSAGE);
                 return;
             }
 
-            String idRes = "RES-" + (gestorReservaciones.getReservacionesOrdenadas().size() + 1);
+            if (!GestorReservaciones.esFechaValida(fecha) || !GestorReservaciones.esHoraValida(horaInicio)
+                    || !GestorReservaciones.esHoraValida(horaFin)) {
+                JOptionPane.showMessageDialog(this,
+                        "Formato inválido. Use fecha AAAA-MM-DD (ej. 2026-11-25) y horas HH:MM de 24 h (ej. 08:00).",
+                        "Formato de fecha/hora", JOptionPane.WARNING_MESSAGE);
+                return;
+            }
+            int numRes = gestorReservaciones.getReservacionesOrdenadas().size() + 1;
+            while (gestorReservaciones.buscarReservacionPorId(String.format("RES-%02d", numRes)) != null) {
+                numRes++;
+            }
+            String idRes = String.format("RES-%02d", numRes);
             Reservacion nueva = new Reservacion(idRes, idEq, mat, fecha, horaInicio, horaFin);
+            Equipo eqDeRes = equipos.get(idEq);
+            if (eqDeRes != null) nueva.setLaboratorio(eqDeRes.getLaboratorio());
 
             // Aplica validación RN-D04 real (detecta empalme de rangos de horario)
             boolean registrada = gestorReservaciones.registrarReservacion(nueva);
@@ -755,23 +774,19 @@ public class InterfazEquipo2 extends JFrame {
 
 
     private void enviarReservacionRemota(Reservacion r) {
-        JSONObject datos = new JSONObject();
-        datos.put("id_reservacion", r.getIdReservacion());
-        datos.put("equipo_id", r.getIdEquipo());
-        datos.put("matricula", r.getMatriculaAlumno());
-        datos.put("fecha", r.getFecha());
-        datos.put("hora_inicio", r.getHoraInicio());
-        datos.put("hora_fin", r.getHoraFin());
+        // Campos EXACTOS del servicio: folio_reservacion, laboratorio, clave_equipo, fecha, hora_inicio, hora_fin, matricula
+        JSONObject datos = ConectorServicios.reservacionAJson(r);
 
         ConectorServicios.publicarReservacion(datos).whenComplete((exito, error) ->
             SwingUtilities.invokeLater(() -> {
-                if (!Boolean.TRUE.equals(exito)) {
+                if (Boolean.TRUE.equals(exito)) {
+                    logOperacion(ConectorServicios.getUltimoMensaje());
+                } else {
                     JOptionPane.showMessageDialog(this,
-                            "La reservación " + r.getIdReservacion() + " se guardó localmente,\n"
-                            + "pero no se pudo enviar a la API. Quedó en la lista de pendientes ("
-                            + ConectorServicios.totalReservasPendientes() + ").",
-                            "Servicios externos no disponibles", JOptionPane.WARNING_MESSAGE);
+                            ConectorServicios.getUltimoMensaje() + "\nLa reservación se guardó localmente.",
+                            "Servicio externo", JOptionPane.WARNING_MESSAGE);
                 }
+                actualizarEstadoPendientes();
             }));
     }
 
@@ -992,6 +1007,14 @@ public class InterfazEquipo2 extends JFrame {
         }, "verificador-servicios-externos").start();
     }
 
+    // Muestra cuántas reservaciones siguen pendientes de enviar
+    private void actualizarEstadoPendientes() {
+        if (lblEstadoServidor != null && ConectorServicios.totalReservasPendientes() > 0) {
+            lblEstadoServidor.setText("Reservaciones pendientes de enviar: " + ConectorServicios.totalReservasPendientes());
+            lblEstadoServidor.setForeground(COLOR_ALERTA);
+        }
+    }
+
     private JPanel crearPanelEndpoints() {
         JPanel contenedor = new JPanel(new BorderLayout(14, 14));
         contenedor.setBackground(COLOR_FONDO);
@@ -1008,8 +1031,24 @@ public class InterfazEquipo2 extends JFrame {
         JButton btnVerificar = crearBoton("Verificar", COLOR_PRIMARIO);
         btnVerificar.addActionListener(e -> verificarServiciosExternos());
 
+        // Envío desde la ventana: publica las reservaciones nuevas y reintenta las pendientes
+        JButton btnEnviar = crearBoton("Enviar reservaciones / reintentar pendientes", COLOR_EXITO);
+        btnEnviar.addActionListener(e -> new Thread(() -> {
+            List<String> mensajes = ConectorServicios.sincronizarReservaciones(gestorReservaciones.getReservacionesOrdenadas());
+            SwingUtilities.invokeLater(() -> {
+                JOptionPane.showMessageDialog(this, String.join("\n", mensajes),
+                        "Envío al servicio del profesor", JOptionPane.INFORMATION_MESSAGE);
+                actualizarEstadoPendientes();
+            });
+        }, "envio-reservaciones").start());
+
+        JPanel botonesEstado = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
+        botonesEstado.setOpaque(false);
+        botonesEstado.add(btnEnviar);
+        botonesEstado.add(btnVerificar);
+
         filaEstado.add(lblEstadoServidor, BorderLayout.CENTER);
-        filaEstado.add(btnVerificar, BorderLayout.EAST);
+        filaEstado.add(botonesEstado, BorderLayout.EAST);
         cardEstado.add(filaEstado, BorderLayout.CENTER);
 
         JPanel cardRutas = crearTarjeta("Rutas disponibles en la API remota");

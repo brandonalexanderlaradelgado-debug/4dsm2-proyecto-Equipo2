@@ -1,7 +1,11 @@
 // Autor: Jiménez Castro Josué Santiago
 // Sprint 2 - HU-D05: Ordenamiento por fecha/hora y validación RN-D04 (sin empalmes)
 
+import java.time.LocalDate;
+import java.time.LocalTime;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 public class GestorReservaciones {
@@ -18,6 +22,29 @@ public class GestorReservaciones {
     public boolean registrarReservacion(Reservacion nueva) {
         if (nueva == null) {
             System.out.println("[Error]: La reservación no puede ser nula.");
+            return false;
+        }
+
+        // Formato del JSON del proyecto: fecha AAAA-MM-DD y horas HH:MM (24 horas)
+        if (!esFechaValida(nueva.getFecha())) {
+            System.out.println("Error: La fecha '" + nueva.getFecha() + "' no es válida. Use el formato AAAA-MM-DD (ej. 2026-11-25).");
+            return false;
+        }
+        if (!esHoraValida(nueva.getHoraInicio()) || !esHoraValida(nueva.getHoraFin())) {
+            System.out.println("Error: Las horas deben tener formato HH:MM de 24 horas (ej. 08:00). Recibido: "
+                    + nueva.getHoraInicio() + " - " + nueva.getHoraFin());
+            return false;
+        }
+        if (nueva.getIdEquipo() == null || nueva.getIdEquipo().trim().isEmpty()) {
+            System.out.println("Error: La reservación debe indicar el equipo.");
+            return false;
+        }
+        if (nueva.getIdReservacion() == null || nueva.getIdReservacion().trim().isEmpty()) {
+            System.out.println("Error: La reservación debe tener un ID.");
+            return false;
+        }
+        if (buscarReservacionPorId(nueva.getIdReservacion()) != null) {
+            System.out.println("Error: Ya existe una reservación con el ID " + nueva.getIdReservacion() + ".");
             return false;
         }
 
@@ -73,7 +100,30 @@ public class GestorReservaciones {
 
     public List<Reservacion> getReservacionesOrdenadas() {
         ordenarPorFechaHora();
-        return reservaciones;
+        // Vista de solo lectura: nadie fuera de esta clase puede alterar el orden ni saltarse RN-D04
+        return Collections.unmodifiableList(reservaciones);
+    }
+
+    // Fecha estricta AAAA-MM-DD (ej. 2026-11-25) y que exista en el calendario
+    public static boolean esFechaValida(String fecha) {
+        if (fecha == null || !fecha.trim().matches("\\d{4}-\\d{2}-\\d{2}")) return false;
+        try {
+            LocalDate.parse(fecha.trim());
+            return true;
+        } catch (DateTimeParseException e) {
+            return false;
+        }
+    }
+
+    // Hora estricta HH:MM de 24 horas (ej. 08:00, 14:30). Con ceros a la izquierda el orden por texto es correcto.
+    public static boolean esHoraValida(String hora) {
+        if (hora == null || !hora.trim().matches("\\d{2}:\\d{2}")) return false;
+        try {
+            LocalTime.parse(hora.trim());
+            return true;
+        } catch (DateTimeParseException e) {
+            return false;
+        }
     }
 
     public Reservacion buscarReservacionPorId(String idRes) {

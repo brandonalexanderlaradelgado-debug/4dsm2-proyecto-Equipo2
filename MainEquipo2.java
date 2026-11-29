@@ -88,12 +88,16 @@ public class MainEquipo2 {
                         break;
 
                     case 8:
-                        // Muestra los servicios externos disponibles
-                        mostrarServiciosExternos();
+                        // Muestra los servicios externos, envía las reservaciones nuevas y reintenta las pendientes
+                        mostrarServiciosExternos(gestorReservaciones);
                         break;
 
                     case 9:
                         System.out.println("\nSaliendo del programa... ¡Hasta luego!");
+                        if (ConectorServicios.totalReservasPendientes() > 0) {
+                            System.out.println("[Servicio] Aviso: quedaron " + ConectorServicios.totalReservasPendientes()
+                                    + " reservación(es) pendiente(s) sin enviar.");
+                        }
                         break;
 
                     default:
@@ -119,7 +123,7 @@ public class MainEquipo2 {
         System.out.println("5. Consultar árbol de laboratorios y equipos [HU-D06]");
         System.out.println("6. Registrar reservación (valida regla RN-D04) [HU-D05]");
         System.out.println("7. Ver reservaciones ordenadas por fecha y hora [HU-D05]");
-        System.out.println("8. Ver servicios externos");
+        System.out.println("8. Ver servicios externos / Enviar reservaciones (reintenta pendientes)");
         System.out.println("9. Salir");
         System.out.println("======================================================");
     }
@@ -167,6 +171,10 @@ public class MainEquipo2 {
         gestor.registrarReservacion(new Reservacion("RES-01", "EQ-02", "20261001", "2026-11-25", "10:00", "11:00"));
         gestor.registrarReservacion(new Reservacion("RES-02", "EQ-01", "20261002", "2026-11-25", "08:00", "09:00"));
         gestor.registrarReservacion(new Reservacion("RES-03", "EQ-02", "20261003", "2026-11-24", "14:00", "15:00"));
+        // Son datos de demostración: no se publican en el servicio del profesor
+        for (Reservacion r : gestor.getReservacionesOrdenadas()) {
+            r.setDeMuestra(true);
+        }
     }
 
     private static void consultarEstadoEquipos(
@@ -240,7 +248,7 @@ public class MainEquipo2 {
         if (eqSol == null) {
             eqSol = new Equipo(idSol, "Equipo " + idSol, alumSol.getLaboratorio());
             equipos.put(idSol, eqSol);
-            colasPorEquipo.put(idSol, new ColaEspera<>());
+            colasPorEquipo.put(idSol, eqSol.getColaEspera());
             arbolEquipos.agregarEquipo(eqSol);
         }
 
@@ -282,15 +290,13 @@ public class MainEquipo2 {
         if (eqCola == null) {
             eqCola = new Equipo(idCola, "Equipo " + idCola, alumCola.getLaboratorio(), true, null);
             equipos.put(idCola, eqCola);
-            colasPorEquipo.put(idCola, new ColaEspera<>());
+            colasPorEquipo.put(idCola, eqCola.getColaEspera());
             arbolEquipos.agregarEquipo(eqCola);
         }
 
-        ColaEspera<Alumno> cola = colasPorEquipo.get(idCola);
-        if (cola == null) {
-            cola = new ColaEspera<>();
-            colasPorEquipo.put(idCola, cola);
-        }
+        // Se usa SIEMPRE la cola del propio Equipo para que el menú y Equipo.toString() muestren lo mismo
+        ColaEspera<Alumno> cola = eqCola.getColaEspera();
+        colasPorEquipo.put(idCola, cola);
 
         if (eqCola.isOcupado()) {
             System.out.println("\n[Estado] El equipo " + idCola + " se encuentra actualmente OCUPADO.");
@@ -403,7 +409,11 @@ public class MainEquipo2 {
         System.out.print("Ingrese ID de reservación (ej. RES-04): ");
         String idRes = scanner.nextLine().trim();
         if (idRes.isEmpty()) {
-            idRes = "RES-" + (gestorReservaciones.getReservacionesOrdenadas().size() + 1);
+            int n = gestorReservaciones.getReservacionesOrdenadas().size() + 1;
+            while (gestorReservaciones.buscarReservacionPorId(String.format("RES-%02d", n)) != null) {
+                n++;
+            }
+            idRes = String.format("RES-%02d", n);
         }
 
         System.out.print("Fecha de la práctica (AAAA-MM-DD, ej. 2026-11-25): ");
@@ -414,20 +424,31 @@ public class MainEquipo2 {
         String horaFin = scanner.nextLine().trim();
 
         Reservacion nueva = new Reservacion(idRes, idEquipo, matricula, fecha, horaInicio, horaFin);
+        nueva.setLaboratorio(equipos.get(idEquipo).getLaboratorio());
 
         // Intento de registro aplicando regla RN-D04 y ordenamiento cronológico por inserción
         boolean registrada = gestorReservaciones.registrarReservacion(nueva);
         if (registrada) {
             System.out.println("✅ ¡Éxito! Reservación " + idRes + " guardada y agenda ordenada cronológicamente.");
+            // Se publica en el servicio del profesor (POST /reservaciones). Si no responde, queda pendiente y el programa sigue.
+            ConectorServicios.publicarReservacion(ConectorServicios.reservacionAJson(nueva)).join();
+            System.out.println(ConectorServicios.getUltimoMensaje());
         }
     }
 
-    private static void mostrarServiciosExternos() {
+    private static void mostrarServiciosExternos(GestorReservaciones gestorReservaciones) {
         System.out.println("\n--- SERVICIOS EXTERNOS DE LABORATORIOS Y TALLERES ---");
         System.out.println("• Inscritos a prácticas:   " + ConectorServicios.URL_INSCRITOS);
         System.out.println("• Resultados de prácticas: " + ConectorServicios.URL_RESULTADOS);
         System.out.println("• Reportes de accidentes:  " + ConectorServicios.URL_REPORTES);
         System.out.println("• Reservaciones:           " + ConectorServicios.URL_RESERVACIONES);
+
+        // Envío desde el menú: publica las reservaciones reales que faltan y reintenta las pendientes
+        System.out.println("\n--- ENVÍO AL SERVICIO DEL PROFESOR ---");
+        for (String mensaje : ConectorServicios.sincronizarReservaciones(gestorReservaciones.getReservacionesOrdenadas())) {
+            System.out.println(mensaje);
+        }
+        System.out.println("Compruebe abriendo en el navegador: " + ConectorServicios.URL_RESERVACIONES);
     }
 
     private static void cargarInscritos(Map<String, Alumno> diccionarioInscritos) {

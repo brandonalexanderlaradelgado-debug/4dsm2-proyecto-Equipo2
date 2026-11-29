@@ -8,6 +8,8 @@ public class Reservacion {
     private String fecha;       
     private String horaInicio;  
     private String horaFin;     
+    private String laboratorio; // el servicio del profesor pide el campo "laboratorio" en cada reservación
+    private boolean deMuestra;  // true = dato de demostración: NO se publica en el servicio del profesor
 
     // Crear una reservación vacía es un constructor vacío 
     public Reservacion() {
@@ -38,6 +40,12 @@ public class Reservacion {
 
     public String getHoraInicio() { return horaInicio; }
     public void setHoraInicio(String horaInicio) { this.horaInicio = horaInicio; }
+
+    public String getLaboratorio() { return laboratorio; }
+    public void setLaboratorio(String laboratorio) { this.laboratorio = laboratorio; }
+
+    public boolean isDeMuestra() { return deMuestra; }
+    public void setDeMuestra(boolean deMuestra) { this.deMuestra = deMuestra; }
 
     public String getHoraFin() { return horaFin; }
     public void setHoraFin(String horaFin) { this.horaFin = horaFin; }

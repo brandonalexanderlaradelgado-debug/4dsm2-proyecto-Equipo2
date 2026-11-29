@@ -55,10 +55,24 @@ public class ArbolEquipos {
         return null;
     }
 
+    // Busca un laboratorio SOLO por nombre exacto (sin alias ni coincidencia parcial).
+    // Se usa al insertar para que "LAB-Q" o "1" no terminen dentro de otro laboratorio.
+    private NodoArbol buscarLaboratorioExacto(String nombreLab) {
+        String busq = nombreLab.trim();
+        NodoArbol labActual = raiz.getPrimerHijo();
+        while (labActual != null) {
+            if (labActual.getNombreClave() != null && labActual.getNombreClave().equalsIgnoreCase(busq)) {
+                return labActual;
+            }
+            labActual = labActual.getSiguienteHermano();
+        }
+        return null;
+    }
+
     // Inserta un laboratorio bajo la raíz si aún no existe
     public NodoArbol agregarLaboratorio(String nombreLab) {
         if (nombreLab == null || nombreLab.trim().isEmpty()) return null;
-        NodoArbol existente = buscarNodoLaboratorio(nombreLab);
+        NodoArbol existente = buscarLaboratorioExacto(nombreLab);
         if (existente != null) {
             return existente;
         }
