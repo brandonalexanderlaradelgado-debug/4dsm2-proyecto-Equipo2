@@ -4,10 +4,10 @@
  * Sprint 2 - Integración POO, Menú Principal y Servicios Externos
  *
  * Módulos integrados:
- * - HU-D04: Cola de espera (FIFO) por equipo ocupado (Donnovan, Brandon, Dafne)
- * - HU-D05: Reservaciones, ordenamiento por inserción y regla RN-D04 sin empalmes (Santiago, Dafne)
- * - HU-D06: Árbol general de laboratorios y equipos: Raíz -> Laboratorios -> Equipos (Donnovan, Brandon)
- * - Servicios externos: API remota en https://servicios-proyecto-ed.vercel.app/api/v1/... (Brandon)
+ * - HU-D04: Cola de espera (FIFO) por equipo ocupado
+ * - HU-D05: Reservaciones, ordenamiento por inserción y regla RN-D04 sin empalmes
+ * - HU-D06: Árbol general de laboratorios y equipos: Raíz -> Laboratorios -> Equipos 
+ * - Servicios externos: API remota en https://servicios-proyecto-ed.vercel.app/api/v1/...
  */
 
 import java.util.HashMap;
@@ -25,7 +25,7 @@ public class MainEquipo2 {
         // Diccionario de alumnos inscritos por matrícula
         Map<String, Alumno> diccionarioInscritos = new HashMap<>();
 
-        // ValidadorReglas.java y GestorReservaciones.java]
+        // ValidadorReglas.java y GestorReservaciones.java
         ValidadorReglas validador = new ValidadorReglas();
         GestorReservaciones gestorReservaciones = new GestorReservaciones();
 
